@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smart Notes Pro</title>
+  <style>
+    :root{
+      --bg:#f4f6fb;--card:#ffffff;--text:#1f2937;--muted:#6b7280;--accent:#6366f1;--pin:#f59e0b;
+    }
+    [data-theme="dark"]{
+      --bg:#0f172a;--card:#111827;--text:#e5e7eb;--muted:#9ca3af;--accent:#818cf8;--pin:#fbbf24;
+    }
+    *{box-sizing:border-box;font-family:system-ui,-apple-system,Segoe UI,Roboto}
+    body{margin:0;background:var(--bg);color:var(--text)}
+    header{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:16px}
+    .left,.right{display:flex;gap:8px;align-items:center}
+    h1{font-size:1.25rem;margin:0}
+    button,select,input{padding:8px 10px;border-radius:10px;border:1px solid #e5e7eb;background:var(--card);color:var(--text)}
+    button.primary{background:var(--accent);color:white;border:none}
+    main{padding:16px}
+    .controls{display:grid;grid-template-columns:1fr auto auto auto;gap:8px;margin-bottom:16px}
+    .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+    .card{background:var(--card);border-radius:16px;padding:12px;box-shadow:0 8px 20px rgba(0,0,0,.06);position:relative}
+    .card.pinned{outline:2px solid var(--pin)}
+    .title{font-weight:600}
+    .meta{font-size:.8rem;color:var(--muted)}
+    .tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+    .tag{font-size:.7rem;background:#e5e7eb;color:#111;border-radius:999px;padding:2px 8px}
+    [data-theme="dark"] .tag{background:#1f2937;color:#e5e7eb}
+    .actions{display:flex;gap:6px;margin-top:10px}
+    .pin{position:absolute;top:10px;right:10px;cursor:pointer}
+    .pin.active{color:var(--pin)}
+    .highlight{background:yellow;color:black;padding:0 2px;border-radius:4px}
+    dialog{border:none;border-radius:16px;max-width:520px;width:95%}
+    textarea{width:100%;min-height:120px}
+  </style>
+</head>
+<body>
+<header>
+  <div class="left"><h1>📝 Smart Notes Pro</h1></div>
+  <div class="right">
+    <button id="themeBtn">🌙</button>
+    <button id="downloadBtn">⬇️ Export</button>
+  </div>
+</header>
+<main>
+  <div class="controls">
+    <input id="search" placeholder="Search notes…" />
+    <select id="sort">
+      <option value="new">Newest</option>
+      <option value="old">Oldest</option>
+    </select>
+    <button class="primary" id="addBtn">+ Add</button>
+  </div>
+  <div id="grid" class="grid"></div>
+</main>
+
+<dialog id="editor">
+  <h3 id="dlgTitle">New Note</h3>
+  <input id="noteTitle" placeholder="Title" />
+  <textarea id="noteBody" placeholder="Write your note… (Markdown allowed)"></textarea>
+  <div class="actions">
+    <button class="primary" id="save">Save</button>
+    <button id="cancel">Cancel</button>
+  </div>
+</dialog>
+
+<script>
+const grid = document.getElementById('grid');
+const search = document.getElementById('search');
+const sortSel = document.getElementById('sort');
+const dlg = document.getElementById('editor');
+let editId = null;
+
+const LS_KEY = 'smart-notes-pro';
+const load = () => JSON.parse(localStorage.getItem(LS_KEY)||'[]');
+const saveAll = (n)=> localStorage.setItem(LS_KEY, JSON.stringify(n));
+
+const mockAI = (text)=>({
+  summary: text.split(' ').slice(0,12).join(' ')+'…',
+  tags: Array.from(new Set(text.toLowerCase().match(/#?\b[a-z]{4,}\b/g)||[])).slice(0,3),
+  mood: ['😊','🤔','🔥','😴'][Math.floor(Math.random()*4)]
+});
+
+const highlight = (text, q)=>{
+  if(!q) return text;
+  const r = new RegExp(`(${q})`, 'ig');
+  return text.replace(r,'<span class="highlight">$1</span>');
+};
+
+function render(){
+  let notes = load();
+  const q = search.value.trim();
+  if(q) notes = notes.filter(n => (n.title+n.body).toLowerCase().includes(q.toLowerCase()));
+  notes.sort((a,b)=>{
+    if(a.pinned!==b.pinned) return b.pinned-a.pinned;
+    return sortSel.value==='new' ? b.created-a.created : a.created-b.created;
+  });
+  grid.innerHTML = '';
+  notes.forEach(n=>{
+    const c = document.createElement('div');
+    c.className = 'card'+(n.pinned?' pinned':'');
+    c.innerHTML = `
+      <div class="pin ${n.pinned?'active':''}" title="Pin">📌</div>
+      <div class="title">${highlight(n.title,q)}</div>
+      <div class="meta">${new Date(n.created).toLocaleString()} • ${n.ai.mood}</div>
+      <p>${highlight(n.ai.summary,q)}</p>
+      <div class="tags">${n.ai.tags.map(t=>`<span class="tag">${t}</span>`).join('')}</div>
+      <div class="actions">
+        <button data-e>Edit</button>
+        <button data-d>Delete</button>
+      </div>`;
+    c.querySelector('[data-e]').onclick=()=>openEdit(n.id);
+    c.querySelector('[data-d]').onclick=()=>del(n.id);
+    c.querySelector('.pin').onclick=()=>togglePin(n.id);
+    grid.appendChild(c);
+  });
+}
+
+function openEdit(id){
+  const n = load().find(x=>x.id===id);
+  editId = id;
+  noteTitle.value = n.title;
+  noteBody.value = n.body;
+  dlg.showModal();
+}
+
+function del(id){ saveAll(load().filter(n=>n.id!==id)); render(); }
+function togglePin(id){ const n=load().map(x=>x.id===id?{...x,pinned:!x.pinned}:x); saveAll(n); render(); }
+
+addBtn.onclick=()=>{ editId=null; noteTitle.value=''; noteBody.value=''; dlg.showModal(); };
+
+save.onclick=()=>{
+  const notes = load();
+  if(editId){
+    const i = notes.findIndex(n=>n.id===editId);
+    notes[i] = {...notes[i], title:noteTitle.value, body:noteBody.value, ai:mockAI(noteBody.value)};
+  } else {
+    notes.push({id:crypto.randomUUID(), title:noteTitle.value, body:noteBody.value, created:Date.now(), pinned:false, ai:mockAI(noteBody.value)});
+  }
+  saveAll(notes); dlg.close(); render();
+};
+
+cancel.onclick=()=>dlg.close();
+search.oninput=render; sortSel.onchange=render;
+
+const themeBtn=document.getElementById('themeBtn');
+themeBtn.onclick=()=>{ document.body.dataset.theme = document.body.dataset.theme==='dark'?'':'dark'; };
+
+downloadBtn.onclick=()=>{
+  const blob=new Blob([JSON.stringify(load(),null,2)],{type:'application/json'});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='notes.json'; a.click();
+};
+
+render();
+</script>
+</body>
+</html>
